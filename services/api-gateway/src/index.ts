@@ -23,14 +23,28 @@ export const apiGateway = {
     const searchParams = url.searchParams;
 
     const correlationId = request.headers.get('x-correlation-id') || `corr_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-    const origin = request.headers.get('origin') || request.headers.get('Origin') || '';
+    const origin = (request.headers.get('origin') || request.headers.get('Origin') || '').trim().replace(/\/+$/, '');
+    const allowedOrigins = [
+      'https://admin.jobexambd.com',
+      'https://jobexambd.com',
+      'https://www.jobexambd.com',
+      'http://localhost:5173',
+      'http://localhost:3000',
+    ];
+    const matchedOrigin = allowedOrigins.includes(origin) ? origin : '';
 
     const corsHeaders: Record<string, string> = {
-      'Access-Control-Allow-Origin': origin || '*',
+      ...(matchedOrigin
+        ? {
+            'Access-Control-Allow-Origin': matchedOrigin,
+            'Access-Control-Allow-Credentials': 'true',
+            Vary: 'Origin',
+          }
+        : {}),
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Correlation-ID, X-Idempotency-Key',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Max-Age': '86400',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-Internal-API-Key, X-Internal-Service-Key, X-Clerk-User-Id, X-Requested-With, X-Correlation-ID, X-Idempotency-Key',
+      'Access-Control-Expose-Headers': 'Content-Length, X-Total-Count, X-Correlation-ID',
+      'Access-Control-Max-Age': '600',
       'X-Correlation-ID': correlationId,
     };
 

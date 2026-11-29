@@ -11,7 +11,16 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import { AppEnv } from './env.js';
+import {
+  CORS_ALLOW_HEADERS,
+  CORS_ALLOW_METHODS,
+  CORS_EXPOSE_HEADERS,
+  CORS_MAX_AGE,
+  applyCorsHeaders,
+  resolveAllowedOrigin,
+} from './cors.js';
 import { createHealthHandler } from './routes/health.js';
 import { handlePocCheck } from './routes/poc.js';
 
@@ -61,44 +70,24 @@ async function cleanupDb(db: DrizzleDB, c: any): Promise<void> {
   }
 }
 
-// Global CORS middleware for API and auth routes
-app.use('*', (c, next) => {
-  const rawOrigins =
-    c.env?.CORS_ALLOWED_ORIGINS ||
-    'https://jobexambd.com,https://www.jobexambd.com,https://admin.jobexambd.com,https://api.jobexambd.com,http://localhost:3000';
-  const allowedOrigins = typeof rawOrigins === 'string'
-    ? rawOrigins.split(',').map((o) => o.trim()).filter(Boolean)
-    : [rawOrigins];
-
-  return cors({
-    origin: (origin) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return origin || allowedOrigins[0];
-      }
-      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-        return origin;
-      }
-      if (/^https:\/\/[a-z0-9-]+\.(asia-east1\.run\.app|pages\.dev|hostingersite\.com)$/.test(origin)) {
-        return origin;
-      }
-      return null;
-    },
-    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: [
-      'Content-Type',
-      'Authorization',
-      'X-Clerk-User-Id',
-      'X-Correlation-ID',
-      'X-Requested-With',
-      'X-Request-ID',
-      'X-User-Role',
-      'X-Idempotency-Key',
-      'X-Internal-Service-Key',
-    ],
-    exposeHeaders: ['Content-Length', 'X-Total-Count', 'X-Correlation-ID'],
-    maxAge: 86400,
+// 1. Global CORS middleware — registered FIRST on '*' before any auth, JWT, or route handlers
+//    so OPTIONS preflight requests are never blocked and always return valid CORS headers.
+app.use(
+  '*',
+  cors({
+    origin: (origin, c) => resolveAllowedOrigin(origin, c.env?.CORS_ALLOWED_ORIGINS),
+    allowMethods: CORS_ALLOW_METHODS,
+    allowHeaders: CORS_ALLOW_HEADERS,
+    exposeHeaders: CORS_EXPOSE_HEADERS,
+    maxAge: CORS_MAX_AGE,
     credentials: true,
-  })(c, next);
+  })
+);
+
+// Explicit preflight fallback so every OPTIONS route returns 204 with CORS headers intact
+app.options('*', (c) => {
+  applyCorsHeaders(c);
+  return c.body(null, 204);
 });
 
 // Mount native Hono microservices under /api/v1 (and /auth/*, /devices/* at root)
@@ -414,6 +403,31 @@ app.notFound(async (c) => {
   }
 
   return c.json({ error: 'Endpoint Not Found', path: c.req.path, method: c.req.method }, 404);
+});
+
+// Global error handler — preserves CORS headers on all 4xx/5xx error responses
+app.onError((err, c) => {
+  applyCorsHeaders(c);
+
+  if (err instanceof HTTPException) {
+    return c.json(
+      {
+        success: false,
+        error: err.message || 'Request failed',
+        status: err.status,
+      },
+      err.status
+    );
+  }
+
+  console.error('[Hono Global Error]:', err);
+  return c.json(
+    {
+      success: false,
+      error: 'Internal Server Error',
+    },
+    500
+  );
 });
 
 export default app;
