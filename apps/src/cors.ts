@@ -25,6 +25,7 @@ export const CORS_ALLOW_METHODS: string[] = [
 ];
 
 export const CORS_ALLOW_HEADERS: string[] = [
+  'Accept',
   'Content-Type',
   'Authorization',
   'X-API-Key',
@@ -127,7 +128,10 @@ export function applyCorsHeaders(c: Context): void {
     c.header('Access-Control-Allow-Origin', allowedOrigin);
     c.header('Access-Control-Allow-Credentials', 'true');
     c.header('Access-Control-Expose-Headers', CORS_EXPOSE_HEADERS.join(', '));
-    c.header('Vary', 'Origin');
+    const currentVary = c.res.headers.get('Vary') || '';
+    if (!currentVary.toLowerCase().includes('origin')) {
+      c.header('Vary', 'Origin');
+    }
   }
 }
 
