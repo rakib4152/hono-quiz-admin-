@@ -22,7 +22,7 @@ import {
   SubjectDTO,
   TopicDTO,
   ChapterDTO,
-} from '../../../lib/api/client.js';
+} from '../../../lib/api.js';
 import { DataTable, ColumnDef } from '../tables/DataTable.js';
 import { Button } from '../../ui/button.js';
 import { Badge } from '../../ui/badge.js';
@@ -45,21 +45,21 @@ interface CatalogPageProps {
   subjects: SubjectDTO[];
   topics: TopicDTO[];
   chapters: ChapterDTO[];
-  onAddCategory: (item: CategoryDTO) => void;
-  onUpdateCategory: (item: CategoryDTO) => void;
-  onDeleteCategory: (id: string) => void;
-  onAddExam: (item: ExamDTO) => void;
-  onUpdateExam: (item: ExamDTO) => void;
-  onDeleteExam: (id: string) => void;
-  onAddSubject: (item: SubjectDTO) => void;
-  onUpdateSubject: (item: SubjectDTO) => void;
-  onDeleteSubject: (id: string) => void;
-  onAddTopic: (item: TopicDTO) => void;
-  onUpdateTopic: (item: TopicDTO) => void;
-  onDeleteTopic: (id: string) => void;
-  onAddChapter: (item: ChapterDTO) => void;
-  onUpdateChapter: (item: ChapterDTO) => void;
-  onDeleteChapter: (id: string) => void;
+  onAddCategory: (item: CategoryDTO) => Promise<boolean | void> | void;
+  onUpdateCategory: (item: CategoryDTO) => Promise<boolean | void> | void;
+  onDeleteCategory: (id: string) => Promise<void> | void;
+  onAddExam: (item: ExamDTO) => Promise<boolean | void> | void;
+  onUpdateExam: (item: ExamDTO) => Promise<boolean | void> | void;
+  onDeleteExam: (id: string) => Promise<void> | void;
+  onAddSubject: (item: SubjectDTO) => Promise<boolean | void> | void;
+  onUpdateSubject: (item: SubjectDTO) => Promise<boolean | void> | void;
+  onDeleteSubject: (id: string) => Promise<void> | void;
+  onAddTopic: (item: TopicDTO) => Promise<boolean | void> | void;
+  onUpdateTopic: (item: TopicDTO) => Promise<boolean | void> | void;
+  onDeleteTopic: (id: string) => Promise<void> | void;
+  onAddChapter: (item: ChapterDTO) => Promise<boolean | void> | void;
+  onUpdateChapter: (item: ChapterDTO) => Promise<boolean | void> | void;
+  onDeleteChapter: (id: string) => Promise<void> | void;
   isLoading?: boolean;
   error?: string | null;
   onRefresh?: () => void;
@@ -122,6 +122,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
   const [marksWeightage, setMarksWeightage] = useState<number>(30);
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
+  const [isSaving, setIsSaving] = useState(false);
 
   // Trigger modal for Create
   const handleOpenCreateModal = (type?: 'category' | 'exam' | 'subject' | 'topic' | 'chapter') => {
@@ -178,7 +179,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
   };
 
   // Submit Handler for Create / Edit
-  const handleSaveModal = (e: React.FormEvent) => {
+  const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameEn.trim()) {
       toast.error('English name is required');
@@ -186,172 +187,175 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
     }
 
     const currentBn = nameBn.trim() || nameEn;
+    setIsSaving(true);
 
-    if (modalType === 'category') {
-      if (modalMode === 'create') {
-        const newCat: CategoryDTO = {
-          id: `cat-${Date.now()}`,
-          nameEn: nameEn.trim(),
-          nameBn: currentBn,
-          slug: codeOrSlug.trim() || nameEn.toLowerCase().replace(/\s+/g, '-'),
-          description: description.trim() || undefined,
-          examsCount: 0,
-          status,
-          createdAt: new Date().toISOString(),
-        };
-        onAddCategory(newCat);
-        toast.success(`Category "${newCat.nameEn}" successfully posted!`);
-      } else if (editingId) {
-        const existing = categories.find((c) => c.id === editingId);
-        if (existing) {
-          onUpdateCategory({
-            ...existing,
+    try {
+      let ok: boolean | void = true;
+
+      if (modalType === 'category') {
+        if (modalMode === 'create') {
+          const newCat: CategoryDTO = {
+            id: '',
             nameEn: nameEn.trim(),
             nameBn: currentBn,
-            slug: codeOrSlug.trim() || existing.slug,
-            description: description.trim() || existing.description,
+            slug: codeOrSlug.trim() || nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            description: description.trim() || undefined,
+            examsCount: 0,
             status,
-          });
-          toast.success(`Category "${nameEn}" updated!`);
+            createdAt: new Date().toISOString(),
+          };
+          ok = await onAddCategory(newCat);
+        } else if (editingId) {
+          const existing = categories.find((c) => c.id === editingId);
+          if (existing) {
+            ok = await onUpdateCategory({
+              ...existing,
+              nameEn: nameEn.trim(),
+              nameBn: currentBn,
+              slug: codeOrSlug.trim() || existing.slug,
+              description: description.trim() || existing.description,
+              status,
+            });
+          }
         }
-      }
-    } else if (modalType === 'exam') {
-      const parentCat = categories.find((c) => c.id === parentId) || categories[0];
-      if (modalMode === 'create') {
-        const newExam: ExamDTO = {
-          id: `exam-${Date.now()}`,
-          categoryId: parentCat?.id || 'cat-1',
-          categoryName: parentCat?.nameEn || 'General Category',
-          nameEn: nameEn.trim(),
-          nameBn: currentBn,
-          code: codeOrSlug.trim() || `EXAM-${Date.now().toString().slice(-4)}`,
-          totalMarks: 100,
-          durationMinutes: 60,
-          quizzesCount: 0,
-          subjectsCount: 0,
-          status,
-          createdAt: new Date().toISOString(),
-        };
-        onAddExam(newExam);
-        toast.success(`Exam "${newExam.nameEn}" successfully posted!`);
-      } else if (editingId) {
-        const existing = exams.find((e) => e.id === editingId);
-        if (existing) {
-          onUpdateExam({
-            ...existing,
-            categoryId: parentCat?.id || existing.categoryId,
-            categoryName: parentCat?.nameEn || existing.categoryName,
+      } else if (modalType === 'exam') {
+        const parentCat = categories.find((c) => c.id === parentId) || categories[0];
+        if (!parentCat) {
+          toast.error('Create a Category first before adding an Exam.');
+          return;
+        }
+        if (modalMode === 'create') {
+          const newExam: ExamDTO = {
+            id: '',
+            categoryId: parentCat.id,
+            categoryName: parentCat.nameEn,
             nameEn: nameEn.trim(),
             nameBn: currentBn,
-            code: codeOrSlug.trim() || existing.code,
+            code: codeOrSlug.trim() || nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            totalMarks: 100,
+            durationMinutes: 60,
+            quizzesCount: 0,
+            subjectsCount: 0,
             status,
-          });
-          toast.success(`Exam "${nameEn}" updated!`);
+            createdAt: new Date().toISOString(),
+          };
+          ok = await onAddExam(newExam);
+        } else if (editingId) {
+          const existing = exams.find((ex) => ex.id === editingId);
+          if (existing) {
+            ok = await onUpdateExam({
+              ...existing,
+              categoryId: parentCat.id,
+              categoryName: parentCat.nameEn,
+              nameEn: nameEn.trim(),
+              nameBn: currentBn,
+              code: codeOrSlug.trim() || existing.code,
+              status,
+            });
+          }
         }
-      }
-    } else if (modalType === 'subject') {
-      const parentExam = exams.find((e) => e.id === parentId) || exams[0];
-      if (modalMode === 'create') {
-        const newSub: SubjectDTO = {
-          id: `sub-${Date.now()}`,
-          examId: parentExam?.id || 'exam-1',
-          examName: parentExam?.nameEn || 'General Exam',
-          nameEn: nameEn.trim(),
-          nameBn: currentBn,
-          code: codeOrSlug.trim() || `SUB-${Date.now().toString().slice(-4)}`,
-          marksWeightage: Number(marksWeightage) || 30,
-          topicsCount: 0,
-          status,
-          createdAt: new Date().toISOString(),
-        };
-        onAddSubject(newSub);
-        toast.success(`Subject "${newSub.nameEn}" successfully posted!`);
-      } else if (editingId) {
-        const existing = subjects.find((s) => s.id === editingId);
-        if (existing) {
-          onUpdateSubject({
-            ...existing,
-            examId: parentExam?.id || existing.examId,
-            examName: parentExam?.nameEn || existing.examName,
+      } else if (modalType === 'subject') {
+        const parentExam = exams.find((ex) => ex.id === parentId) || exams[0];
+        if (modalMode === 'create') {
+          const newSub: SubjectDTO = {
+            id: '',
+            examId: parentExam?.id || '',
+            examName: parentExam?.nameEn || 'All Exams',
             nameEn: nameEn.trim(),
             nameBn: currentBn,
-            code: codeOrSlug.trim() || existing.code,
-            marksWeightage: Number(marksWeightage) || existing.marksWeightage,
+            code: codeOrSlug.trim() || nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            marksWeightage: Number(marksWeightage) || 30,
+            topicsCount: 0,
             status,
-          });
-          toast.success(`Subject "${nameEn}" updated!`);
+            createdAt: new Date().toISOString(),
+          };
+          ok = await onAddSubject(newSub);
+        } else if (editingId) {
+          const existing = subjects.find((s) => s.id === editingId);
+          if (existing) {
+            ok = await onUpdateSubject({
+              ...existing,
+              examId: parentExam?.id || existing.examId,
+              examName: parentExam?.nameEn || existing.examName,
+              nameEn: nameEn.trim(),
+              nameBn: currentBn,
+              code: codeOrSlug.trim() || existing.code,
+              marksWeightage: Number(marksWeightage) || existing.marksWeightage,
+              status,
+            });
+          }
         }
-      }
-    } else if (modalType === 'topic') {
-      const parentSubject = parentId ? subjects.find((s) => s.id === parentId) : undefined;
-      if (modalMode === 'create') {
-        const newTopic: TopicDTO = {
-          id: `top-${Date.now()}`,
-          subjectId: parentSubject?.id ?? null,
-          subjectName: parentSubject?.nameEn ?? null,
-          nameEn: nameEn.trim(),
-          nameBn: currentBn,
-          code: codeOrSlug.trim() || `TOP-${Date.now().toString().slice(-4)}`,
-          chaptersCount: 0,
-          questionsCount: 0,
-          status,
-          createdAt: new Date().toISOString(),
-        };
-        onAddTopic(newTopic);
-        toast.success(`Topic "${newTopic.nameEn}" successfully posted!`);
-      } else if (editingId) {
-        const existing = topics.find((t) => t.id === editingId);
-        if (existing) {
-          onUpdateTopic({
-            ...existing,
+      } else if (modalType === 'topic') {
+        const parentSubject = parentId ? subjects.find((s) => s.id === parentId) : undefined;
+        if (modalMode === 'create') {
+          const newTopic: TopicDTO = {
+            id: '',
             subjectId: parentSubject?.id ?? null,
             subjectName: parentSubject?.nameEn ?? null,
             nameEn: nameEn.trim(),
             nameBn: currentBn,
-            code: codeOrSlug.trim() || existing.code,
+            code: codeOrSlug.trim() || nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            chaptersCount: 0,
+            questionsCount: 0,
             status,
-          });
-          toast.success(`Topic "${nameEn}" updated!`);
+            createdAt: new Date().toISOString(),
+          };
+          ok = await onAddTopic(newTopic);
+        } else if (editingId) {
+          const existing = topics.find((t) => t.id === editingId);
+          if (existing) {
+            ok = await onUpdateTopic({
+              ...existing,
+              subjectId: parentSubject?.id ?? null,
+              subjectName: parentSubject?.nameEn ?? null,
+              nameEn: nameEn.trim(),
+              nameBn: currentBn,
+              code: codeOrSlug.trim() || existing.code,
+              status,
+            });
+          }
         }
-      }
-    } else if (modalType === 'chapter') {
-      const parentTopic = parentId ? topics.find((t) => t.id === parentId) : undefined;
-      if (modalMode === 'create') {
-        const newChap: ChapterDTO = {
-          id: `chap-${Date.now()}`,
-          topicId: parentTopic?.id ?? null,
-          topicName: parentTopic?.nameEn ?? null,
-          subjectId: parentTopic?.subjectId ?? null,
-          subjectName: parentTopic?.subjectName ?? null,
-          nameEn: nameEn.trim(),
-          nameBn: currentBn,
-          code: codeOrSlug.trim() || `CHAP-${Date.now().toString().slice(-4)}`,
-          questionsCount: 0,
-          status,
-          createdAt: new Date().toISOString(),
-        };
-        onAddChapter(newChap);
-        toast.success(`Chapter "${newChap.nameEn}" successfully posted!`);
-      } else if (editingId) {
-        const existing = chapters.find((c) => c.id === editingId);
-        if (existing) {
-          onUpdateChapter({
-            ...existing,
+      } else if (modalType === 'chapter') {
+        const parentTopic = parentId ? topics.find((t) => t.id === parentId) : undefined;
+        if (modalMode === 'create') {
+          const newChap: ChapterDTO = {
+            id: '',
             topicId: parentTopic?.id ?? null,
             topicName: parentTopic?.nameEn ?? null,
             subjectId: parentTopic?.subjectId ?? null,
             subjectName: parentTopic?.subjectName ?? null,
             nameEn: nameEn.trim(),
             nameBn: currentBn,
-            code: codeOrSlug.trim() || existing.code,
+            code: codeOrSlug.trim() || nameEn.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            questionsCount: 0,
             status,
-          });
-          toast.success(`Chapter "${nameEn}" updated!`);
+            createdAt: new Date().toISOString(),
+          };
+          ok = await onAddChapter(newChap);
+        } else if (editingId) {
+          const existing = chapters.find((c) => c.id === editingId);
+          if (existing) {
+            ok = await onUpdateChapter({
+              ...existing,
+              topicId: parentTopic?.id ?? null,
+              topicName: parentTopic?.nameEn ?? null,
+              subjectId: parentTopic?.subjectId ?? null,
+              subjectName: parentTopic?.subjectName ?? null,
+              nameEn: nameEn.trim(),
+              nameBn: currentBn,
+              code: codeOrSlug.trim() || existing.code,
+              status,
+            });
+          }
         }
       }
-    }
 
-    setModalOpen(false);
+      if (ok !== false) {
+        setModalOpen(false);
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // 1. Categories Columns Definition
@@ -423,14 +427,13 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             onClick={() => {
               const copy: CategoryDTO = {
                 ...row,
-                id: `cat-${Date.now()}`,
+                id: '',
                 nameEn: `${row.nameEn} (Copy)`,
                 nameBn: `${row.nameBn} (কপি)`,
-                slug: `${row.slug}-copy`,
+                slug: `${row.slug}-copy-${Date.now().toString().slice(-3)}`,
                 createdAt: new Date().toISOString(),
               };
               onAddCategory(copy);
-              toast.success(`Duplicated category "${copy.nameEn}"`);
             }}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Category"
@@ -440,10 +443,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteCategory(row.id);
-              toast.error(`Category "${row.nameEn}" removed`);
-            }}
+            onClick={() => onDeleteCategory(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Category"
           >
@@ -533,14 +533,13 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             onClick={() => {
               const copy: ExamDTO = {
                 ...row,
-                id: `exam-${Date.now()}`,
+                id: '',
                 nameEn: `${row.nameEn} (Copy)`,
                 nameBn: `${row.nameBn} (কপি)`,
-                code: `${row.code}-COPY`,
+                code: `${row.code}-copy-${Date.now().toString().slice(-3)}`,
                 createdAt: new Date().toISOString(),
               };
               onAddExam(copy);
-              toast.success(`Duplicated exam "${copy.nameEn}"`);
             }}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Exam"
@@ -550,10 +549,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteExam(row.id);
-              toast.error(`Exam "${row.nameEn}" removed`);
-            }}
+            onClick={() => onDeleteExam(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Exam"
           >
@@ -644,14 +640,13 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             onClick={() => {
               const copy: SubjectDTO = {
                 ...row,
-                id: `sub-${Date.now()}`,
+                id: '',
                 nameEn: `${row.nameEn} (Copy)`,
                 nameBn: `${row.nameBn} (কপি)`,
-                code: `${row.code}-COPY`,
+                code: `${row.code}-copy-${Date.now().toString().slice(-3)}`,
                 createdAt: new Date().toISOString(),
               };
               onAddSubject(copy);
-              toast.success(`Duplicated subject "${copy.nameEn}"`);
             }}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Subject"
@@ -661,10 +656,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteSubject(row.id);
-              toast.error(`Subject "${row.nameEn}" removed`);
-            }}
+            onClick={() => onDeleteSubject(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Subject"
           >
@@ -758,14 +750,13 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             onClick={() => {
               const copy: TopicDTO = {
                 ...row,
-                id: `top-${Date.now()}`,
+                id: '',
                 nameEn: `${row.nameEn} (Copy)`,
                 nameBn: `${row.nameBn} (কপি)`,
-                code: `${row.code}-COPY`,
+                code: `${row.code}-copy-${Date.now().toString().slice(-3)}`,
                 createdAt: new Date().toISOString(),
               };
               onAddTopic(copy);
-              toast.success(`Duplicated topic "${copy.nameEn}"`);
             }}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Topic"
@@ -775,10 +766,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteTopic(row.id);
-              toast.error(`Topic "${row.nameEn}" removed`);
-            }}
+            onClick={() => onDeleteTopic(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Topic"
           >
@@ -871,14 +859,13 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             onClick={() => {
               const copy: ChapterDTO = {
                 ...row,
-                id: `chap-${Date.now()}`,
+                id: '',
                 nameEn: `${row.nameEn} (Copy)`,
                 nameBn: `${row.nameBn} (কপি)`,
-                code: `${row.code}-COPY`,
+                code: `${row.code}-copy-${Date.now().toString().slice(-3)}`,
                 createdAt: new Date().toISOString(),
               };
               onAddChapter(copy);
-              toast.success(`Duplicated chapter "${copy.nameEn}"`);
             }}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Chapter"
@@ -888,10 +875,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteChapter(row.id);
-              toast.error(`Chapter "${row.nameEn}" removed`);
-            }}
+            onClick={() => onDeleteChapter(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Chapter"
           >
@@ -931,11 +915,11 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           )}
 
           <Badge
-            variant={isLiveConnected ? 'success' : 'outline'}
+            variant={isLiveConnected ? 'success' : 'destructive'}
             className="text-[11px] h-7 px-2.5 font-medium flex items-center gap-1.5"
           >
-            <span className={`h-2 w-2 rounded-full ${isLiveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            {isLiveConnected ? 'Live Hono API' : 'Local Fallback'}
+            <span className={`h-2 w-2 rounded-full ${isLiveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+            {isLiveConnected ? 'Live Hono API' : 'API Disconnected'}
           </Badge>
 
           <Button
@@ -1010,9 +994,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             bulkActions={[
               {
                 label: 'Delete Selected',
-                action: (selected) => {
-                  selected.forEach((c) => onDeleteCategory(c.id));
-                  toast.error(`Removed ${selected.length} categories`);
+                action: async (selected) => {
+                  for (const c of selected) await onDeleteCategory(c.id);
                 },
                 variant: 'destructive',
               },
@@ -1031,9 +1014,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             bulkActions={[
               {
                 label: 'Delete Selected',
-                action: (selected) => {
-                  selected.forEach((e) => onDeleteExam(e.id));
-                  toast.error(`Removed ${selected.length} exams`);
+                action: async (selected) => {
+                  for (const e of selected) await onDeleteExam(e.id);
                 },
                 variant: 'destructive',
               },
@@ -1052,9 +1034,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             bulkActions={[
               {
                 label: 'Delete Selected',
-                action: (selected) => {
-                  selected.forEach((s) => onDeleteSubject(s.id));
-                  toast.error(`Removed ${selected.length} subjects`);
+                action: async (selected) => {
+                  for (const s of selected) await onDeleteSubject(s.id);
                 },
                 variant: 'destructive',
               },
@@ -1073,9 +1054,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             bulkActions={[
               {
                 label: 'Delete Selected',
-                action: (selected) => {
-                  selected.forEach((t) => onDeleteTopic(t.id));
-                  toast.error(`Removed ${selected.length} topics`);
+                action: async (selected) => {
+                  for (const t of selected) await onDeleteTopic(t.id);
                 },
                 variant: 'destructive',
               },
@@ -1094,9 +1074,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             bulkActions={[
               {
                 label: 'Delete Selected',
-                action: (selected) => {
-                  selected.forEach((c) => onDeleteChapter(c.id));
-                  toast.error(`Removed ${selected.length} chapters`);
+                action: async (selected) => {
+                  for (const c of selected) await onDeleteChapter(c.id);
                 },
                 variant: 'destructive',
               },
@@ -1342,9 +1321,10 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             <Button
               type="submit"
               size="sm"
+              disabled={isSaving}
               className="text-xs bg-orange-600 hover:bg-orange-700 text-white font-medium"
             >
-              {modalMode === 'create' ? 'Save & Commit Record' : 'Update Record'}
+              {isSaving ? 'Saving...' : modalMode === 'create' ? 'Save & Commit Record' : 'Update Record'}
             </Button>
           </DialogFooter>
         </form>

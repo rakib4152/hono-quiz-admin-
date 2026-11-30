@@ -12,8 +12,8 @@ import {
   endDrizzleConnection,
   type DrizzleDB,
 } from '../../../packages/database/src/index.js';
-import { users } from '../../../packages/database/src/schema.js';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { users, attempts, orders } from '../../../packages/database/src/schema.js';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   decodeBase64UrlJson,
   hashPassword,
@@ -1097,6 +1097,8 @@ const forwardToAuthService = async (c: any) => {
 authApp.all('/auth/*', forwardToAuthService);
 authApp.all('/devices', forwardToAuthService);
 authApp.all('/devices/*', forwardToAuthService);
+authApp.get('/users', forwardToAuthService);
+authApp.patch('/users/:id/status', forwardToAuthService);
 
 export const authService = {
   async handle(req: {
@@ -1245,6 +1247,185 @@ export const authService = {
         status: 200,
         data: { success: true, deletedId: devId, correlationId },
       };
+    }
+
+    // GET /users - Admin-only list of registered users with live attempt/order aggregates (never returns passwordHash)
+    if (path === '/users' && method === 'GET') {
+      const caller = await resolveAuthenticatedUser({ token, env, executionCtx });
+      if (!caller) {
+        return {
+          status: 401,
+          data: { success: false, error: 'Unauthorized: Valid Bearer token required', correlationId },
+        };
+      }
+      if (caller.role !== 'ADMIN' && caller.role !== 'SUPER_ADMIN') {
+        return {
+          status: 403,
+          data: { success: false, error: 'Forbidden: Admin access required', correlationId },
+        };
+      }
+
+      let db: DrizzleDB | null = null;
+      try {
+        db = await createDrizzleClient(env);
+        const [allUsers, allAttempts, allOrders] = await Promise.all([
+          db
+            .select({
+              id: users.id,
+              name: users.name,
+              email: users.email,
+              role: users.role,
+              isActive: users.isActive,
+              createdAt: users.createdAt,
+              updatedAt: users.updatedAt,
+            })
+            .from(users)
+            .orderBy(desc(users.createdAt)),
+          db.select({ userId: attempts.userId }).from(attempts),
+          db
+            .select({ userId: orders.userId, amount: orders.amount, status: orders.status })
+            .from(orders),
+        ]);
+
+        const attemptCounts = new Map<string, number>();
+        for (const a of allAttempts) {
+          attemptCounts.set(a.userId, (attemptCounts.get(a.userId) || 0) + 1);
+        }
+
+        const spendTotals = new Map<string, number>();
+        for (const o of allOrders) {
+          if (o.status === 'PAID') {
+            spendTotals.set(o.userId, (spendTotals.get(o.userId) || 0) + Number(o.amount || 0));
+          }
+        }
+
+        const data = allUsers.map((u) => ({
+          ...sanitizeUserResponse(u),
+          quizzesTaken: attemptCounts.get(u.id) || 0,
+          totalSpendBdt: spendTotals.get(u.id) || 0,
+        }));
+
+        return {
+          status: 200,
+          data: {
+            success: true,
+            count: data.length,
+            users: data,
+            data,
+            correlationId,
+          },
+        };
+      } catch (err: any) {
+        console.error('[Auth GET /users] Database error:', err);
+        return {
+          status: 500,
+          data: {
+            success: false,
+            error: err?.cause?.sqlMessage || err?.message || 'Failed to fetch users',
+            correlationId,
+          },
+        };
+      } finally {
+        if (db) {
+          await closeDbConnection(db, executionCtx);
+        }
+      }
+    }
+
+    // PATCH /users/:id/status - Admin-only toggle user isActive status
+    const matchUserStatus = path.match(/^\/users\/([^/]+)\/status$/);
+    if (matchUserStatus && method === 'PATCH') {
+      const caller = await resolveAuthenticatedUser({ token, env, executionCtx });
+      if (!caller) {
+        return {
+          status: 401,
+          data: { success: false, error: 'Unauthorized: Valid Bearer token required', correlationId },
+        };
+      }
+      if (caller.role !== 'ADMIN' && caller.role !== 'SUPER_ADMIN') {
+        return {
+          status: 403,
+          data: { success: false, error: 'Forbidden: Admin access required', correlationId },
+        };
+      }
+
+      const targetUserId = matchUserStatus[1];
+      if (typeof body?.isActive !== 'boolean') {
+        return {
+          status: 400,
+          data: { success: false, error: 'Boolean isActive is required', correlationId },
+        };
+      }
+      if (targetUserId === caller.id && !body.isActive) {
+        return {
+          status: 400,
+          data: { success: false, error: 'Cannot suspend your own active admin account', correlationId },
+        };
+      }
+
+      let db: DrizzleDB | null = null;
+      try {
+        db = await createDrizzleClient(env);
+        const [existing] = await db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            role: users.role,
+            isActive: users.isActive,
+          })
+          .from(users)
+          .where(eq(users.id, targetUserId))
+          .limit(1);
+
+        if (!existing) {
+          return { status: 404, data: { success: false, error: 'User not found', correlationId } };
+        }
+
+        await db
+          .update(users)
+          .set({ isActive: body.isActive, updatedAt: new Date() })
+          .where(eq(users.id, targetUserId));
+
+        const [updated] = await db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            role: users.role,
+            isActive: users.isActive,
+            createdAt: users.createdAt,
+            updatedAt: users.updatedAt,
+          })
+          .from(users)
+          .where(eq(users.id, targetUserId))
+          .limit(1);
+
+        const safeUser = sanitizeUserResponse(updated);
+        clerkAuthStore.users.set(safeUser.id, {
+          id: safeUser.id,
+          name: safeUser.name,
+          email: safeUser.email,
+          role: safeUser.role,
+          isActive: safeUser.isActive,
+          createdAt: updated.createdAt,
+          updatedAt: updated.updatedAt,
+        });
+
+        return {
+          status: 200,
+          data: { success: true, user: safeUser, data: safeUser, correlationId },
+        };
+      } catch (err: any) {
+        return {
+          status: 500,
+          data: { success: false, error: err?.cause?.sqlMessage || err?.message || 'Failed to update user status', correlationId },
+        };
+      } finally {
+        if (db) {
+          await closeDbConnection(db, executionCtx);
+        }
+      }
     }
 
     // POST /internal/verify-token

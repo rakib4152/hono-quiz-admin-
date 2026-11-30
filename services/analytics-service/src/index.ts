@@ -7,11 +7,19 @@
 import {
   attempts as attemptsTable,
   users as usersTable,
+  categories as categoriesTable,
+  exams as examsTable,
+  subjects as subjectsTable,
+  topics as topicsTable,
+  chapters as chaptersTable,
+  quizzes as quizzesTable,
+  questions as questionsTable,
+  orders as ordersTable,
   createDrizzleClient,
   endDrizzleConnection,
   type DrizzleDB,
 } from '../../../packages/database/src/index.js';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 interface BadgeEntity {
   id: string;
@@ -90,9 +98,284 @@ export const analyticsService = {
     body?: any;
     correlationId: string;
     userId?: string;
+    userRole?: string;
     env?: any;
   }) {
-    const { path, method, body, correlationId, userId, env } = req;
+    const { path, method, body, correlationId, userId, userRole, env } = req;
+    const isAdmin = userRole === 'ADMIN' || userRole === 'SUPER_ADMIN';
+
+    // =========================================================================
+    // 0. PLATFORM ANALYTICS & DASHBOARD METRICS (GET /analytics/stats)
+    // =========================================================================
+    if ((path === '/analytics/stats' || path === '/analytics/dashboard') && method === 'GET') {
+      const dbStats = await withOptionalDb(env, async (db) => {
+        const [
+          usersCountRows,
+          activeAttemptsRows,
+          totalAttemptsRows,
+          questionsCountRows,
+          quizzesCountRows,
+          categoriesCountRows,
+          examsCountRows,
+          subjectsCountRows,
+          topicsCountRows,
+          chaptersCountRows,
+          attemptRows,
+        ] = await Promise.all([
+          db.select({ count: sql<number>`count(*)` }).from(usersTable),
+          db
+            .select({ count: sql<number>`count(*)` })
+            .from(attemptsTable)
+            .where(eq(attemptsTable.status, 'IN_PROGRESS')),
+          db.select({ count: sql<number>`count(*)` }).from(attemptsTable),
+          db.select({ count: sql<number>`count(*)` }).from(questionsTable),
+          db.select({ count: sql<number>`count(*)` }).from(quizzesTable),
+          db.select({ count: sql<number>`count(*)` }).from(categoriesTable),
+          db.select({ count: sql<number>`count(*)` }).from(examsTable),
+          db.select({ count: sql<number>`count(*)` }).from(subjectsTable),
+          db.select({ count: sql<number>`count(*)` }).from(topicsTable),
+          db.select({ count: sql<number>`count(*)` }).from(chaptersTable),
+          db
+            .select({
+              id: attemptsTable.id,
+              quizId: attemptsTable.quizId,
+              status: attemptsTable.status,
+              score: attemptsTable.score,
+              maxScore: attemptsTable.maxScore,
+              percentage: attemptsTable.percentage,
+              startedAt: attemptsTable.startedAt,
+              submittedAt: attemptsTable.submittedAt,
+              userEmail: usersTable.email,
+              userName: usersTable.name,
+              quizTitle: quizzesTable.title,
+            })
+            .from(attemptsTable)
+            .leftJoin(usersTable, eq(attemptsTable.userId, usersTable.id))
+            .leftJoin(quizzesTable, eq(attemptsTable.quizId, quizzesTable.id))
+            .orderBy(desc(attemptsTable.startedAt))
+            .limit(200),
+        ]);
+
+        // Group attempts by calendar day (YYYY-MM-DD) for live chart
+        const attemptsByDay = new Map<string, number>();
+        for (const a of attemptRows) {
+          const dt = a.startedAt ? new Date(a.startedAt) : null;
+          if (!dt || Number.isNaN(dt.getTime())) continue;
+          const key = dt.toISOString().slice(0, 10);
+          attemptsByDay.set(key, (attemptsByDay.get(key) || 0) + 1);
+        }
+        const attemptsSeries = Array.from(attemptsByDay.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(-14)
+          .map(([label, attempts]) => ({ label, attempts }));
+
+        let totalOrders = 0;
+        let totalRevenueBdt = 0;
+        let revenueSeries: { label: string; revenue: number; orders: number }[] = [];
+        let roleCounts: Record<string, number> | null = null;
+        let recentAttempts: any[] = [];
+
+        if (isAdmin) {
+          const [orderRows, roleRows] = await Promise.all([
+            db
+              .select({
+                amount: ordersTable.amount,
+                status: ordersTable.status,
+                createdAt: ordersTable.createdAt,
+              })
+              .from(ordersTable)
+              .orderBy(desc(ordersTable.createdAt)),
+            db
+              .select({
+                role: usersTable.role,
+                count: sql<number>`count(*)`,
+              })
+              .from(usersTable)
+              .groupBy(usersTable.role),
+          ]);
+
+          totalOrders = orderRows.length;
+          const revByDay = new Map<string, { revenue: number; orders: number }>();
+          for (const o of orderRows) {
+            if (o.status === 'PAID') {
+              totalRevenueBdt += Number(o.amount || 0);
+            }
+            const dt = o.createdAt ? new Date(o.createdAt) : null;
+            if (!dt || Number.isNaN(dt.getTime())) continue;
+            const key = dt.toISOString().slice(0, 10);
+            const cur = revByDay.get(key) || { revenue: 0, orders: 0 };
+            cur.orders += 1;
+            if (o.status === 'PAID') {
+              cur.revenue += Number(o.amount || 0);
+            }
+            revByDay.set(key, cur);
+          }
+
+          revenueSeries = Array.from(revByDay.entries())
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-14)
+            .map(([label, val]) => ({ label, revenue: val.revenue, orders: val.orders }));
+
+          roleCounts = {};
+          for (const r of roleRows) {
+            roleCounts[String(r.role)] = Number(r.count || 0);
+          }
+
+          recentAttempts = attemptRows.slice(0, 10).map((a) => ({
+            id: a.id,
+            quizId: a.quizId,
+            quizTitle: a.quizTitle || a.quizId,
+            userName: a.userName || null,
+            userEmail: a.userEmail || null,
+            status: a.status,
+            score: Number(a.score || 0),
+            maxScore: Number(a.maxScore || 0),
+            percentage: Number(a.percentage || 0),
+            startedAt: a.startedAt,
+            submittedAt: a.submittedAt,
+          }));
+        }
+
+        return {
+          totalUsers: Number(usersCountRows[0]?.count || 0),
+          activeLiveTakers: Number(activeAttemptsRows[0]?.count || 0),
+          totalAttempts: Number(totalAttemptsRows[0]?.count || 0),
+          totalQuestions: Number(questionsCountRows[0]?.count || 0),
+          totalQuizzes: Number(quizzesCountRows[0]?.count || 0),
+          totalCategories: Number(categoriesCountRows[0]?.count || 0),
+          totalExams: Number(examsCountRows[0]?.count || 0),
+          totalSubjects: Number(subjectsCountRows[0]?.count || 0),
+          totalTopics: Number(topicsCountRows[0]?.count || 0),
+          totalChapters: Number(chaptersCountRows[0]?.count || 0),
+          totalOrders: isAdmin ? totalOrders : null,
+          totalRevenueBdt: isAdmin ? totalRevenueBdt : null,
+          revenueRestricted: !isAdmin,
+          roleCounts,
+          attemptsSeries,
+          revenueSeries,
+          recentAttempts,
+          generatedAt: new Date().toISOString(),
+        };
+      });
+
+      if (!dbStats) {
+        return {
+          status: 503,
+          data: {
+            success: false,
+            error: 'Analytics database query failed. Verify Hostinger MySQL connectivity.',
+            correlationId,
+          },
+        };
+      }
+
+      return {
+        status: 200,
+        data: {
+          success: true,
+          stats: dbStats,
+          data: dbStats,
+          correlationId,
+        },
+      };
+    }
+
+    // =========================================================================
+    // 0b. GLOBAL LEADERBOARD (GET /leaderboards)
+    // =========================================================================
+    if (path === '/leaderboards' && method === 'GET') {
+      const dbRows = await withOptionalDb(env, async (db) => {
+        return db
+          .select({
+            attemptId: attemptsTable.id,
+            userId: attemptsTable.userId,
+            userName: usersTable.name,
+            quizId: attemptsTable.quizId,
+            quizTitle: quizzesTable.title,
+            score: attemptsTable.score,
+            percentage: attemptsTable.percentage,
+            submittedAt: attemptsTable.submittedAt,
+          })
+          .from(attemptsTable)
+          .leftJoin(usersTable, eq(attemptsTable.userId, usersTable.id))
+          .leftJoin(quizzesTable, eq(attemptsTable.quizId, quizzesTable.id))
+          .where(eq(attemptsTable.status, 'SUBMITTED'))
+          .orderBy(desc(attemptsTable.score))
+          .limit(200);
+      });
+
+      const aggByUser = new Map<
+        string,
+        {
+          userId: string;
+          userName: string | null;
+          bestScore: number;
+          totalScore: number;
+          totalPercentage: number;
+          attemptsCount: number;
+          lastSubmittedAt: Date | null;
+          topQuizTitle: string | null;
+        }
+      >();
+
+      if (dbRows) {
+        for (const row of dbRows) {
+          const cur = aggByUser.get(row.userId);
+          const score = Number(row.score || 0);
+          const pct = Number(row.percentage || 0);
+          if (!cur) {
+            aggByUser.set(row.userId, {
+              userId: row.userId,
+              userName: row.userName || null,
+              bestScore: score,
+              totalScore: score,
+              totalPercentage: pct,
+              attemptsCount: 1,
+              lastSubmittedAt: row.submittedAt,
+              topQuizTitle: row.quizTitle || row.quizId,
+            });
+          } else {
+            cur.totalScore += score;
+            cur.totalPercentage += pct;
+            cur.attemptsCount += 1;
+            if (score > cur.bestScore) {
+              cur.bestScore = score;
+              cur.topQuizTitle = row.quizTitle || row.quizId;
+            }
+            if (row.submittedAt && (!cur.lastSubmittedAt || row.submittedAt > cur.lastSubmittedAt)) {
+              cur.lastSubmittedAt = row.submittedAt;
+            }
+          }
+        }
+      }
+
+      const entries = Array.from(aggByUser.values())
+        .sort((a, b) => {
+          if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
+          return b.totalPercentage / b.attemptsCount - a.totalPercentage / a.attemptsCount;
+        })
+        .map((item, idx) => ({
+          rank: idx + 1,
+          userId: item.userId,
+          userName: item.userName || `Candidate ${item.userId.slice(-6)}`,
+          score: Math.round(item.bestScore * 100) / 100,
+          percentage: Math.round((item.totalPercentage / item.attemptsCount) * 100) / 100,
+          attemptsCount: item.attemptsCount,
+          quizTitle: item.topQuizTitle,
+          completedAt: item.lastSubmittedAt,
+        }));
+
+      return {
+        status: 200,
+        data: {
+          success: true,
+          count: entries.length,
+          leaderboard: entries,
+          data: entries,
+          correlationId,
+        },
+      };
+    }
 
     // =========================================================================
     // 1. GET QUIZ LEADERBOARD

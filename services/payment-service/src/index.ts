@@ -11,6 +11,7 @@ import {
   payments as paymentsTable,
   quizAccess as quizAccessTable,
   quizzes as quizzesTable,
+  users as usersTable,
   createDrizzleClient,
   endDrizzleConnection,
   type DrizzleDB,
@@ -250,16 +251,70 @@ export const paymentService = {
       return { status: 201, data: { success: true, order, data: order, correlationId } };
     }
 
-    // GET /orders - List orders for authenticated user (or all for admin)
+    // GET /orders - List orders for authenticated user (or all for admin) with user/quiz/payment info
     if (path === '/orders' && method === 'GET') {
       const dbOrders = await withOptionalDb(env, async (db) => {
-        return isAdmin
-          ? db.select().from(ordersTable).orderBy(desc(ordersTable.createdAt))
-          : db
-              .select()
+        const orderRows = isAdmin
+          ? await db
+              .select({
+                id: ordersTable.id,
+                userId: ordersTable.userId,
+                quizId: ordersTable.quizId,
+                amount: ordersTable.amount,
+                currency: ordersTable.currency,
+                status: ordersTable.status,
+                idempotencyKey: ordersTable.idempotencyKey,
+                createdAt: ordersTable.createdAt,
+                paidAt: ordersTable.paidAt,
+                userEmail: usersTable.email,
+                userName: usersTable.name,
+                quizTitle: quizzesTable.title,
+              })
               .from(ordersTable)
+              .leftJoin(usersTable, eq(ordersTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(ordersTable.quizId, quizzesTable.id))
+              .orderBy(desc(ordersTable.createdAt))
+          : await db
+              .select({
+                id: ordersTable.id,
+                userId: ordersTable.userId,
+                quizId: ordersTable.quizId,
+                amount: ordersTable.amount,
+                currency: ordersTable.currency,
+                status: ordersTable.status,
+                idempotencyKey: ordersTable.idempotencyKey,
+                createdAt: ordersTable.createdAt,
+                paidAt: ordersTable.paidAt,
+                userEmail: usersTable.email,
+                userName: usersTable.name,
+                quizTitle: quizzesTable.title,
+              })
+              .from(ordersTable)
+              .leftJoin(usersTable, eq(ordersTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(ordersTable.quizId, quizzesTable.id))
               .where(eq(ordersTable.userId, userId))
               .orderBy(desc(ordersTable.createdAt));
+
+        const paymentRows = await db
+          .select()
+          .from(paymentsTable)
+          .orderBy(desc(paymentsTable.createdAt));
+        const paymentByOrder = new Map<string, (typeof paymentRows)[number]>();
+        for (const p of paymentRows) {
+          if (!paymentByOrder.has(p.orderId)) {
+            paymentByOrder.set(p.orderId, p);
+          }
+        }
+
+        return orderRows.map((o) => {
+          const pay = paymentByOrder.get(o.id);
+          return {
+            ...o,
+            provider: pay?.provider || 'SSLCOMMERZ',
+            providerReference: pay?.providerReference || null,
+            paymentId: pay?.id || null,
+          };
+        });
       });
 
       const list =
@@ -267,6 +322,67 @@ export const paymentService = {
         Array.from(paymentDb.orders.values()).filter((o) => isAdmin || o.userId === userId);
 
       return { status: 200, data: { success: true, count: list.length, orders: list, data: list, correlationId } };
+    }
+
+    // GET /payments - List payment transactions (all for admin, own for regular user)
+    if (path === '/payments' && method === 'GET') {
+      const dbPayments = await withOptionalDb(env, async (db) => {
+        const rows = isAdmin
+          ? await db
+              .select({
+                id: paymentsTable.id,
+                orderId: paymentsTable.orderId,
+                provider: paymentsTable.provider,
+                providerReference: paymentsTable.providerReference,
+                status: paymentsTable.status,
+                amount: paymentsTable.amount,
+                currency: paymentsTable.currency,
+                createdAt: paymentsTable.createdAt,
+                paidAt: paymentsTable.paidAt,
+                userId: ordersTable.userId,
+                quizId: ordersTable.quizId,
+                userEmail: usersTable.email,
+                quizTitle: quizzesTable.title,
+              })
+              .from(paymentsTable)
+              .leftJoin(ordersTable, eq(paymentsTable.orderId, ordersTable.id))
+              .leftJoin(usersTable, eq(ordersTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(ordersTable.quizId, quizzesTable.id))
+              .orderBy(desc(paymentsTable.createdAt))
+          : await db
+              .select({
+                id: paymentsTable.id,
+                orderId: paymentsTable.orderId,
+                provider: paymentsTable.provider,
+                providerReference: paymentsTable.providerReference,
+                status: paymentsTable.status,
+                amount: paymentsTable.amount,
+                currency: paymentsTable.currency,
+                createdAt: paymentsTable.createdAt,
+                paidAt: paymentsTable.paidAt,
+                userId: ordersTable.userId,
+                quizId: ordersTable.quizId,
+                userEmail: usersTable.email,
+                quizTitle: quizzesTable.title,
+              })
+              .from(paymentsTable)
+              .innerJoin(ordersTable, eq(paymentsTable.orderId, ordersTable.id))
+              .leftJoin(usersTable, eq(ordersTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(ordersTable.quizId, quizzesTable.id))
+              .where(eq(ordersTable.userId, userId))
+              .orderBy(desc(paymentsTable.createdAt));
+        return rows;
+      });
+
+      const list =
+        dbPayments ??
+        Array.from(paymentDb.payments.values()).filter((p) => {
+          if (isAdmin) return true;
+          const ord = paymentDb.orders.get(p.orderId);
+          return ord?.userId === userId;
+        });
+
+      return { status: 200, data: { success: true, count: list.length, payments: list, data: list, correlationId } };
     }
 
     // =========================================================================
@@ -503,11 +619,44 @@ export const paymentService = {
 
     // GET /quiz-access OR GET /users/me/quiz-access
     if ((path === '/quiz-access' || path === '/users/me/quiz-access') && method === 'GET') {
+      const showAll = isAdmin && path === '/quiz-access';
       const dbGrants = await withOptionalDb(env, async (db) => {
-        return db.select().from(quizAccessTable).where(eq(quizAccessTable.userId, userId));
+        return showAll
+          ? db
+              .select({
+                id: quizAccessTable.id,
+                userId: quizAccessTable.userId,
+                quizId: quizAccessTable.quizId,
+                orderId: quizAccessTable.orderId,
+                grantedAt: quizAccessTable.grantedAt,
+                expiresAt: quizAccessTable.expiresAt,
+                userEmail: usersTable.email,
+                quizTitle: quizzesTable.title,
+              })
+              .from(quizAccessTable)
+              .leftJoin(usersTable, eq(quizAccessTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(quizAccessTable.quizId, quizzesTable.id))
+              .orderBy(desc(quizAccessTable.grantedAt))
+          : db
+              .select({
+                id: quizAccessTable.id,
+                userId: quizAccessTable.userId,
+                quizId: quizAccessTable.quizId,
+                orderId: quizAccessTable.orderId,
+                grantedAt: quizAccessTable.grantedAt,
+                expiresAt: quizAccessTable.expiresAt,
+                userEmail: usersTable.email,
+                quizTitle: quizzesTable.title,
+              })
+              .from(quizAccessTable)
+              .leftJoin(usersTable, eq(quizAccessTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(quizAccessTable.quizId, quizzesTable.id))
+              .where(eq(quizAccessTable.userId, userId))
+              .orderBy(desc(quizAccessTable.grantedAt));
       });
       const grants =
-        dbGrants ?? Array.from(paymentDb.quizAccess.values()).filter((a) => a.userId === userId);
+        dbGrants ??
+        Array.from(paymentDb.quizAccess.values()).filter((a) => showAll || a.userId === userId);
       return {
         status: 200,
         data: { success: true, count: grants.length, grants, data: grants, correlationId },

@@ -335,6 +335,36 @@ app.post('/exams', async (c) => {
 });
 
 /**
+ * PUT /exams/:id
+ * Update an existing exam
+ */
+app.put('/exams/:id', async (c) => {
+  const admin = await requireAdmin(c);
+  if (admin instanceof Response) return admin;
+  const db = await createDrizzleFromEnv(c.env);
+  const examId = c.req.param('id');
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const updateData: any = {};
+    if (body.name && typeof body.name === 'string') updateData.name = body.name.trim();
+    if (body.slug && typeof body.slug === 'string') updateData.slug = body.slug.trim();
+    if (body.categoryId && typeof body.categoryId === 'string') updateData.categoryId = body.categoryId.trim();
+    if (body.description !== undefined) updateData.description = body.description || null;
+
+    if (Object.keys(updateData).length > 0) {
+      await db.update(exams).set(updateData).where(eq(exams.id, examId));
+    }
+    const [updated] = await db.select().from(exams).where(eq(exams.id, examId)).limit(1);
+    if (!updated) return c.json({ success: false, error: 'Exam not found' }, 404);
+    return c.json({ success: true, data: updated }, 200);
+  } catch (error: any) {
+    return c.json({ success: false, error: error.message }, 500);
+  } finally {
+    await cleanupDbConnection(db, c);
+  }
+});
+
+/**
  * DELETE /exams/:id
  * Delete an exam
  */
@@ -392,6 +422,52 @@ app.post('/subjects', async (c) => {
     await db.insert(subjects).values({ id: newId, name: name.trim(), slug: subSlug });
     const [created] = await db.select().from(subjects).where(eq(subjects.id, newId)).limit(1);
     return c.json({ success: true, data: created }, 201);
+  } catch (error: any) {
+    return c.json({ success: false, error: error.message }, 500);
+  } finally {
+    await cleanupDbConnection(db, c);
+  }
+});
+
+/**
+ * PUT /subjects/:id
+ * Update a subject
+ */
+app.put('/subjects/:id', async (c) => {
+  const admin = await requireAdmin(c);
+  if (admin instanceof Response) return admin;
+  const db = await createDrizzleFromEnv(c.env);
+  const subjectId = c.req.param('id');
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const updateData: any = {};
+    if (body.name && typeof body.name === 'string') updateData.name = body.name.trim();
+    if (body.slug && typeof body.slug === 'string') updateData.slug = body.slug.trim();
+    if (Object.keys(updateData).length > 0) {
+      await db.update(subjects).set(updateData).where(eq(subjects.id, subjectId));
+    }
+    const [updated] = await db.select().from(subjects).where(eq(subjects.id, subjectId)).limit(1);
+    if (!updated) return c.json({ success: false, error: 'Subject not found' }, 404);
+    return c.json({ success: true, data: updated }, 200);
+  } catch (error: any) {
+    return c.json({ success: false, error: error.message }, 500);
+  } finally {
+    await cleanupDbConnection(db, c);
+  }
+});
+
+/**
+ * DELETE /subjects/:id
+ * Delete a subject
+ */
+app.delete('/subjects/:id', async (c) => {
+  const admin = await requireAdmin(c);
+  if (admin instanceof Response) return admin;
+  const db = await createDrizzleFromEnv(c.env);
+  const subjectId = c.req.param('id');
+  try {
+    await db.delete(subjects).where(eq(subjects.id, subjectId));
+    return c.json({ success: true, deletedId: subjectId }, 200);
   } catch (error: any) {
     return c.json({ success: false, error: error.message }, 500);
   } finally {
@@ -1027,6 +1103,72 @@ app.post('/questions', async (c) => {
     }, 201);
   } catch (error: any) {
     console.error('[Drizzle Error] POST /questions failed:', error);
+    return c.json({ success: false, error: error.message }, 500);
+  } finally {
+    await cleanupDbConnection(db, c);
+  }
+});
+
+/**
+ * PUT /questions/:id
+ * Update an existing question and optionally replace its options atomically
+ */
+app.put('/questions/:id', async (c) => {
+  const admin = await requireAdmin(c);
+  if (admin instanceof Response) return admin;
+  const db = await createDrizzleFromEnv(c.env);
+  const questionId = c.req.param('id');
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const updateData: any = {};
+    if (body.subjectId && typeof body.subjectId === 'string') updateData.subjectId = body.subjectId.trim();
+    if (body.topicId !== undefined) {
+      updateData.topicId = typeof body.topicId === 'string' && body.topicId.trim() ? body.topicId.trim() : null;
+    }
+    if (body.chapterId !== undefined) {
+      updateData.chapterId = typeof body.chapterId === 'string' && body.chapterId.trim() ? body.chapterId.trim() : null;
+    }
+    if (body.body && typeof body.body === 'string') updateData.body = body.body;
+    if (body.explanation !== undefined) updateData.explanation = body.explanation || null;
+    if (body.difficulty !== undefined) updateData.difficulty = Number(body.difficulty) || 1;
+    if (body.marks !== undefined) updateData.marks = Number(body.marks) || 1.0;
+
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+      if (!existing) return null;
+
+      if (Object.keys(updateData).length > 0) {
+        await tx.update(questions).set(updateData).where(eq(questions.id, questionId));
+      }
+
+      if (Array.isArray(body.options)) {
+        await tx.delete(options).where(eq(options.questionId, questionId));
+        for (let i = 0; i < body.options.length; i++) {
+          const opt = body.options[i];
+          await tx.insert(options).values({
+            id: opt.id || generateId('opt'),
+            questionId,
+            text: opt.text || '',
+            isCorrect: !!opt.isCorrect,
+            position: opt.position || i + 1,
+            imageUrl: opt.imageUrl || null,
+          });
+        }
+      }
+
+      const [updated] = await tx.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+      const updatedOptions = await tx
+        .select()
+        .from(options)
+        .where(eq(options.questionId, questionId))
+        .orderBy(asc(options.position));
+      return { ...updated, options: updatedOptions };
+    });
+
+    if (!result) return c.json({ success: false, error: 'Question not found' }, 404);
+    return c.json({ success: true, data: result }, 200);
+  } catch (error: any) {
+    console.error('[Drizzle Error] PUT /questions/:id failed:', error);
     return c.json({ success: false, error: error.message }, 500);
   } finally {
     await cleanupDbConnection(db, c);

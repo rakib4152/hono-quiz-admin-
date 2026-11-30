@@ -238,8 +238,9 @@ app.get('/api/v1/openapi.json', (c) => {
         delete: { summary: 'Delete Category' },
       },
       '/api/v1/exams': { get: { summary: 'List All Exams' }, post: { summary: 'Create Exam' } },
-      '/api/v1/exams/{id}': { get: { summary: 'Get Exam by ID' }, delete: { summary: 'Delete Exam' } },
+      '/api/v1/exams/{id}': { get: { summary: 'Get Exam by ID' }, put: { summary: 'Update Exam' }, delete: { summary: 'Delete Exam' } },
       '/api/v1/subjects': { get: { summary: 'List Subjects' }, post: { summary: 'Create Subject' } },
+      '/api/v1/subjects/{id}': { put: { summary: 'Update Subject' }, delete: { summary: 'Delete Subject' } },
       '/api/v1/topics': { get: { summary: 'List Topics' }, post: { summary: 'Create Topic (subjectId nullable)' } },
       '/api/v1/topics/{id}': { put: { summary: 'Update Topic' }, delete: { summary: 'Delete Topic' } },
       '/api/v1/chapters': { get: { summary: 'List Chapters' }, post: { summary: 'Create Chapter (topicId & subjectId nullable)' } },
@@ -253,8 +254,9 @@ app.get('/api/v1/openapi.json', (c) => {
       '/api/v1/quizzes/{id}/questions': { post: { summary: 'Link Question to Quiz' } },
       '/api/v1/quizzes/{id}/offline-package': { get: { summary: 'Get Offline Quiz Package' } },
       '/api/v1/questions': { get: { summary: 'List All Questions' }, post: { summary: 'Create Question with Options (Atomic)' } },
-      '/api/v1/questions/{id}': { delete: { summary: 'Delete Question' } },
+      '/api/v1/questions/{id}': { put: { summary: 'Update Question' }, delete: { summary: 'Delete Question' } },
       '/api/v1/quizzes/{id}/start': { post: { summary: 'Start Quiz Attempt' } },
+      '/api/v1/attempts': { get: { summary: 'List Attempts (All for Admin, Own for User)' } },
       '/api/v1/attempts/{id}': { get: { summary: 'Get Attempt Summary' } },
       '/api/v1/attempts/{id}/answers': { post: { summary: 'Save Candidate Answer' } },
       '/api/v1/attempts/{id}/submit': { post: { summary: 'Submit Attempt for Authoritative Scoring' } },
@@ -267,11 +269,18 @@ app.get('/api/v1/openapi.json', (c) => {
       '/api/v1/auth/login': { post: { summary: 'Login' } },
       '/api/v1/auth/clerk-sync': { post: { summary: 'Synchronize Clerk User Profile' } },
       '/api/v1/auth/me': { get: { summary: 'Get Current User Profile' } },
+      '/api/v1/users': { get: { summary: 'List Registered Users (Admin)' } },
+      '/api/v1/users/{id}/status': { patch: { summary: 'Toggle User Active Status (Admin)' } },
       '/api/v1/devices': { get: { summary: 'List Active Devices' } },
       '/api/v1/devices/register': { post: { summary: 'Register Active Device' } },
       '/api/v1/orders': { get: { summary: 'List Orders' }, post: { summary: 'Create Paid Quiz Order' } },
+      '/api/v1/payments': { get: { summary: 'List Payment Transactions' } },
+      '/api/v1/payments/initiate': { post: { summary: 'Initiate Payment Session' } },
       '/api/v1/payments/verify': { post: { summary: 'Verify Payment & Unlock Access' } },
+      '/api/v1/quiz-access': { get: { summary: 'List Quiz Access Entitlements' } },
       '/api/v1/quiz-access/{quizId}': { get: { summary: 'Check Quiz Access Status' } },
+      '/api/v1/analytics/stats': { get: { summary: 'Platform Dashboard Analytics & Time-Series' } },
+      '/api/v1/leaderboards': { get: { summary: 'Global Aggregated Leaderboard' } },
       '/api/v1/leaderboards/{quizId}': { get: { summary: 'Get Quiz Leaderboard' } },
       '/api/v1/badges': { get: { summary: 'List All Badges' } },
       '/api/v1/badges/my': { get: { summary: 'Get User Earned Badges' } },
@@ -368,18 +377,21 @@ app.all('/api/v1/users/me/quiz-access', forwardToPaymentService);
 // ANALYTICS, LEADERBOARDS & BADGES ROUTES
 // ============================================================================
 const forwardToAnalyticsService = async (c: any) => {
-  const { userId, correlationId } = await resolveRequestAuth(c);
+  const { userId, userRole, correlationId } = await resolveRequestAuth(c);
   const res = await analyticsService.handle({
     path: normalizeServicePath(c.req.path),
     method: c.req.method,
     body: await parseJsonBody(c),
     correlationId,
     userId,
+    userRole,
     env: c.env,
   });
   return c.json(res.data, res.status as any);
 };
 
+app.all('/api/v1/analytics', forwardToAnalyticsService);
+app.all('/api/v1/analytics/*', forwardToAnalyticsService);
 app.all('/api/v1/leaderboards', forwardToAnalyticsService);
 app.all('/api/v1/leaderboards/*', forwardToAnalyticsService);
 app.all('/api/v1/badges', forwardToAnalyticsService);

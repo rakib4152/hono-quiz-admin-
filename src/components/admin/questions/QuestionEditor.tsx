@@ -16,7 +16,14 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { QuestionFormSchema, QuestionFormValues } from '../../../lib/validations/question.js';
-import { QuestionDTO } from '../../../lib/api/client.js';
+import {
+  QuestionDTO,
+  CategoryDTO,
+  ExamDTO,
+  SubjectDTO,
+  TopicDTO,
+  ChapterDTO,
+} from '../../../lib/api.js';
 import { Button } from '../../ui/button.js';
 import { Input } from '../../ui/input.js';
 import { Textarea } from '../../ui/textarea.js';
@@ -29,13 +36,23 @@ import { toast } from 'sonner';
 
 interface QuestionEditorProps {
   initialData?: QuestionDTO | null;
-  onSave: (data: QuestionDTO) => void;
+  categories: CategoryDTO[];
+  exams: ExamDTO[];
+  subjects: SubjectDTO[];
+  topics: TopicDTO[];
+  chapters: ChapterDTO[];
+  onSave: (data: QuestionDTO) => Promise<void> | void;
   onCancel: () => void;
-  onDuplicate?: (data: QuestionDTO) => void;
+  onDuplicate?: (data: QuestionDTO) => Promise<void> | void;
 }
 
 export const QuestionEditor: React.FC<QuestionEditorProps> = ({
   initialData,
+  categories,
+  exams,
+  subjects,
+  topics,
+  chapters,
   onSave,
   onCancel,
   onDuplicate,
@@ -44,13 +61,13 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const defaultValues: QuestionFormValues = {
-    code: initialData?.code || `BCS-46-M-${Math.floor(10 + Math.random() * 90)}`,
+    code: initialData?.code || `Q-${Math.floor(1000 + Math.random() * 9000)}`,
     type: initialData?.type || 'MCQ_SINGLE',
     titleEn: initialData?.titleEn || '',
     titleBn: initialData?.titleBn || '',
-    categoryId: initialData?.categoryId || 'cat-1',
-    examId: initialData?.examId || 'exam-1',
-    subjectId: initialData?.subjectId || 'sub-1',
+    categoryId: initialData?.categoryId || categories[0]?.id || '',
+    examId: initialData?.examId || exams[0]?.id || '',
+    subjectId: initialData?.subjectId || subjects[0]?.id || '',
     topicId: initialData?.topicId ?? '',
     chapterId: initialData?.chapterId ?? '',
     difficulty: initialData?.difficulty || 'MEDIUM',
@@ -65,7 +82,7 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
     ],
     explanationEn: initialData?.explanationEn || '',
     explanationBn: initialData?.explanationBn || '',
-    tags: initialData?.tags?.join(', ') || 'BCS, Mathematics',
+    tags: initialData?.tags?.join(', ') || '',
     imageUrl: initialData?.imageUrl || '',
   };
 
@@ -114,9 +131,9 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
     setValue('titleEn', 'What is the sum of internal angles of a hexagon?');
     setValue('titleBn', 'একটি সুষম ষড়ভুজের অন্তঃকোণগুলোর সমষ্টি কত?');
     setValue('type', 'MCQ_SINGLE');
-    setValue('categoryId', 'cat-1');
-    setValue('examId', 'exam-1');
-    setValue('subjectId', 'sub-1');
+    if (categories[0]) setValue('categoryId', categories[0].id);
+    if (exams[0]) setValue('examId', exams[0].id);
+    if (subjects[0]) setValue('subjectId', subjects[0].id);
     setValue('topicId', '');
     setValue('chapterId', '');
     setValue('difficulty', 'MEDIUM');
@@ -131,8 +148,8 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
     ]);
     setValue('explanationEn', 'Formula: (n - 2) * 180° = (6 - 2) * 180° = 4 * 180° = 720°.');
     setValue('explanationBn', 'সূত্র: (n - ২) × ১৮০° = (৬ - ২) × ১৮০° = ৭২০°।');
-    setValue('tags', 'Geometry, Hexagon, BCS-46');
-    toast.success('Sample question populated! Click "Save Question" to save.');
+    setValue('tags', 'Geometry, Hexagon');
+    toast.info('Sample question populated. Click "Save Question" to post to API.');
   };
 
   const onError = (formErrors: any) => {
@@ -144,7 +161,7 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
     }
   };
 
-  const onSubmit = (formData: QuestionFormValues) => {
+  const onSubmit = async (formData: QuestionFormValues) => {
     const parsedTags = (formData.tags || '')
       .split(',')
       .map((t) => t.trim())
@@ -152,21 +169,26 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
 
     const safeBn = formData.titleBn?.trim() || formData.titleEn;
 
+    const matchedCategory = categories.find((c) => c.id === formData.categoryId);
+    const matchedSubject = subjects.find((s) => s.id === formData.subjectId);
+    const matchedTopic = formData.topicId ? topics.find((t) => t.id === formData.topicId) : undefined;
+    const matchedChapter = formData.chapterId ? chapters.find((c) => c.id === formData.chapterId) : undefined;
+
     const fullQuestion: QuestionDTO = {
-      id: initialData?.id || `q-${Date.now()}`,
+      id: initialData?.id || '',
       code: formData.code,
       type: formData.type,
       titleEn: formData.titleEn,
       titleBn: safeBn,
-      categoryId: formData.categoryId,
-      examId: formData.examId,
+      categoryId: formData.categoryId || '',
+      examId: formData.examId || '',
       subjectId: formData.subjectId,
       topicId: formData.topicId || null,
       chapterId: formData.chapterId || null,
-      categoryName: 'Job Preparation',
-      subjectName: 'Mathematics',
-      topicName: formData.topicId ? (initialData?.topicName || formData.topicId) : null,
-      chapterName: formData.chapterId ? (initialData?.chapterName || formData.chapterId) : null,
+      categoryName: matchedCategory?.nameEn || '',
+      subjectName: matchedSubject?.nameEn || initialData?.subjectName || 'Unassigned',
+      topicName: formData.topicId ? (matchedTopic?.nameEn || initialData?.topicName || formData.topicId) : null,
+      chapterName: formData.chapterId ? (matchedChapter?.nameEn || initialData?.chapterName || formData.chapterId) : null,
       difficulty: formData.difficulty,
       positiveMarks: formData.positiveMarks,
       negativeMarks: formData.negativeMarks,
@@ -183,7 +205,7 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
       updatedAt: new Date().toISOString(),
     };
 
-    onSave(fullQuestion);
+    await onSave(fullQuestion);
   };
 
   return (
@@ -312,9 +334,12 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
                   {...register('categoryId')}
                   className="mt-1 w-full h-8 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 >
-                  <option value="cat-1">Job Preparation (বিসিএস/ব্যাংক)</option>
-                  <option value="cat-2">Medical Admission (মেডিকেল)</option>
-                  <option value="cat-3">University Admission (ভার্সিটি)</option>
+                  <option value="">None (Optional)</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nameEn}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -324,21 +349,32 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
                   {...register('examId')}
                   className="mt-1 w-full h-8 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 >
-                  <option value="exam-1">46th BCS Preliminary</option>
-                  <option value="exam-2">Medical Admission 2026</option>
+                  <option value="">None (Optional)</option>
+                  {exams.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.nameEn}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <Label htmlFor="subjectId">Subject</Label>
+                <Label htmlFor="subjectId">Subject *</Label>
                 <select
                   id="subjectId"
                   {...register('subjectId')}
                   className="mt-1 w-full h-8 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 >
-                  <option value="sub-1">Mathematics (গণিত)</option>
-                  <option value="sub-2">Bangla Literature (বাংলা)</option>
-                  <option value="sub-3">General Science (বিজ্ঞান)</option>
+                  {subjects.length === 0 ? (
+                    <option value="">No subjects loaded</option>
+                  ) : (
+                    subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.nameEn}
+                      </option>
+                    ))
+                  )}
                 </select>
+                {errors.subjectId && <p className="text-[11px] text-red-400 mt-1">{errors.subjectId.message}</p>}
               </div>
               <div>
                 <Label htmlFor="topicId">Topic (Optional)</Label>
@@ -348,9 +384,11 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
                   className="mt-1 w-full h-8 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 >
                   <option value="">None (Optional)</option>
-                  <option value="top-1">Algebra & Equations</option>
-                  <option value="top-2">Ancient Period</option>
-                  <option value="top-3">Cell Biology</option>
+                  {topics.map((top) => (
+                    <option key={top.id} value={top.id}>
+                      {top.nameEn}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -361,9 +399,11 @@ export const QuestionEditor: React.FC<QuestionEditorProps> = ({
                   className="mt-1 w-full h-8 rounded-md border border-slate-700 bg-slate-950 px-2 text-xs text-slate-100"
                 >
                   <option value="">None (Optional)</option>
-                  <option value="chap-1">Quadratic Equations</option>
-                  <option value="chap-2">Charyapada & Medieval</option>
-                  <option value="chap-3">Cell Organelles</option>
+                  {chapters.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      {ch.nameEn}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>

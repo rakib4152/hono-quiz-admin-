@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef } from 'react';
 import { ClerkProvider, useAuth, useUser } from '@clerk/clerk-react';
-import { apiFetch, registerClerkAuthContext } from '../../lib/api/client.js';
+import { apiFetch, registerClerkAuthContext } from '../../lib/api.js';
 
 interface ClerkAuthContextValue {
   isClerkEnabled: boolean;

@@ -19,7 +19,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { QuizDTO, ExamDTO } from '../../../lib/api/client.js';
+import { QuizDTO, ExamDTO } from '../../../lib/api.js';
 import { DataTable, ColumnDef } from '../tables/DataTable.js';
 import { Button } from '../../ui/button.js';
 import { Badge } from '../../ui/badge.js';
@@ -39,10 +39,10 @@ import { toast } from 'sonner';
 interface QuizzesPageProps {
   quizzes: QuizDTO[];
   exams?: ExamDTO[];
-  onAddQuiz: (quiz: QuizDTO) => void;
-  onUpdateQuiz: (quiz: QuizDTO) => void;
-  onDeleteQuiz: (id: string) => void;
-  onDuplicateQuiz: (quiz: QuizDTO) => void;
+  onAddQuiz: (quiz: QuizDTO) => Promise<boolean | void> | void;
+  onUpdateQuiz: (quiz: QuizDTO) => Promise<boolean | void> | void;
+  onDeleteQuiz: (id: string) => Promise<void> | void;
+  onDuplicateQuiz: (quiz: QuizDTO) => Promise<void> | void;
   isLoading?: boolean;
   error?: string | null;
   onRefresh?: () => void;
@@ -91,13 +91,15 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
     return true;
   });
 
+  const [isSaving, setIsSaving] = useState(false);
+
   const handleOpenCreateModal = () => {
     setModalMode('create');
     setEditingId(null);
     setTitleEn('');
     setTitleBn('');
     setSlug('');
-    setExamId(exams.length > 0 ? exams[0].id : 'exam-1');
+    setExamId(exams.length > 0 ? exams[0].id : '');
     setTotalMarks(100);
     setPassMarks(50);
     setDurationMinutes(60);
@@ -141,60 +143,70 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
     toast.info('Sample quiz prefilled! Click "Save Quiz" to post.');
   };
 
-  const handleSaveModal = (e: React.FormEvent) => {
+  const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!titleEn.trim()) {
       toast.error('Quiz title in English is required');
       return;
     }
+    if (modalMode === 'create' && !examId) {
+      toast.error('Please select a parent examination first.');
+      return;
+    }
 
-    const selectedExam = exams.find((e) => e.id === examId);
-    const examName = selectedExam ? selectedExam.nameEn : '46th BCS Preliminary';
+    const selectedExam = exams.find((ex) => ex.id === examId);
+    const examName = selectedExam ? selectedExam.nameEn : 'Exam';
     const computedBn = titleBn.trim() || titleEn;
     const computedSlug = slug.trim() || titleEn.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-    if (modalMode === 'create') {
-      const newQuiz: QuizDTO = {
-        id: `quiz-${Date.now()}`,
-        titleEn: titleEn.trim(),
-        titleBn: computedBn,
-        slug: computedSlug,
-        examId: examId || 'exam-1',
-        examName,
-        totalMarks: Number(totalMarks) || 100,
-        passMarks: Number(passMarks) || 50,
-        durationMinutes: Number(durationMinutes) || 60,
-        totalQuestions: Number(totalQuestions) || 100,
-        isPaid: Boolean(isPaid),
-        priceBdt: isPaid ? Number(priceBdt) || 0 : 0,
-        status,
-        publishedAt: status === 'PUBLISHED' ? new Date().toISOString() : undefined,
-      };
-      onAddQuiz(newQuiz);
-      toast.success(`Quiz "${newQuiz.titleEn}" published successfully!`);
-    } else if (editingId) {
-      const existing = quizzes.find((q) => q.id === editingId);
-      if (existing) {
-        onUpdateQuiz({
-          ...existing,
+    setIsSaving(true);
+    try {
+      let ok: boolean | void = true;
+      if (modalMode === 'create') {
+        const newQuiz: QuizDTO = {
+          id: '',
           titleEn: titleEn.trim(),
           titleBn: computedBn,
           slug: computedSlug,
-          examId: examId || existing.examId,
+          examId,
           examName,
-          totalMarks: Number(totalMarks) || existing.totalMarks,
-          passMarks: Number(passMarks) || existing.passMarks,
-          durationMinutes: Number(durationMinutes) || existing.durationMinutes,
-          totalQuestions: Number(totalQuestions) || existing.totalQuestions,
+          totalMarks: Number(totalMarks) || 100,
+          passMarks: Number(passMarks) || 50,
+          durationMinutes: Number(durationMinutes) || 60,
+          totalQuestions: Number(totalQuestions) || 100,
           isPaid: Boolean(isPaid),
           priceBdt: isPaid ? Number(priceBdt) || 0 : 0,
           status,
-        });
-        toast.success(`Quiz "${titleEn}" updated!`);
+          publishedAt: status === 'PUBLISHED' ? new Date().toISOString() : undefined,
+        };
+        ok = await onAddQuiz(newQuiz);
+      } else if (editingId) {
+        const existing = quizzes.find((q) => q.id === editingId);
+        if (existing) {
+          ok = await onUpdateQuiz({
+            ...existing,
+            titleEn: titleEn.trim(),
+            titleBn: computedBn,
+            slug: computedSlug,
+            examId: examId || existing.examId,
+            examName,
+            totalMarks: Number(totalMarks) || existing.totalMarks,
+            passMarks: Number(passMarks) || existing.passMarks,
+            durationMinutes: Number(durationMinutes) || existing.durationMinutes,
+            totalQuestions: Number(totalQuestions) || existing.totalQuestions,
+            isPaid: Boolean(isPaid),
+            priceBdt: isPaid ? Number(priceBdt) || 0 : 0,
+            status,
+          });
+        }
       }
-    }
 
-    setModalOpen(false);
+      if (ok !== false) {
+        setModalOpen(false);
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const columns: ColumnDef<QuizDTO>[] = [
@@ -296,10 +308,7 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDuplicateQuiz(row);
-              toast.success(`Duplicated "${row.titleEn}"`);
-            }}
+            onClick={() => onDuplicateQuiz(row)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-white"
             title="Duplicate Quiz"
           >
@@ -308,10 +317,7 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              onDeleteQuiz(row.id);
-              toast.error(`Quiz "${row.titleEn}" deleted`);
-            }}
+            onClick={() => onDeleteQuiz(row.id)}
             className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
             title="Delete Quiz"
           >
@@ -351,11 +357,11 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
           )}
 
           <Badge
-            variant={isLiveConnected ? 'success' : 'outline'}
+            variant={isLiveConnected ? 'success' : 'destructive'}
             className="text-[11px] h-7 px-2.5 font-medium flex items-center gap-1.5"
           >
-            <span className={`h-2 w-2 rounded-full ${isLiveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            {isLiveConnected ? 'Live Hono API' : 'Local Fallback'}
+            <span className={`h-2 w-2 rounded-full ${isLiveConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+            {isLiveConnected ? 'Live Hono API' : 'API Disconnected'}
           </Badge>
 
           {/* View Mode Toggle */}
@@ -463,9 +469,10 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
           bulkActions={[
             {
               label: 'Delete Selected',
-              action: (selected) => {
-                selected.forEach((q) => onDeleteQuiz(q.id));
-                toast.error(`Deleted ${selected.length} quizzes`);
+              action: async (selected) => {
+                for (const q of selected) {
+                  await onDeleteQuiz(q.id);
+                }
               },
               variant: 'destructive',
             },
@@ -534,10 +541,7 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        onDuplicateQuiz(quiz);
-                        toast.success(`Duplicated ${quiz.titleEn}`);
-                      }}
+                      onClick={() => onDuplicateQuiz(quiz)}
                       className="h-7 w-7 p-0 text-slate-400 hover:text-white"
                       title="Duplicate Quiz"
                     >
@@ -546,10 +550,7 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        onDeleteQuiz(quiz.id);
-                        toast.error(`Quiz "${quiz.titleEn}" removed`);
-                      }}
+                      onClick={() => onDeleteQuiz(quiz.id)}
                       className="h-7 w-7 p-0 text-slate-400 hover:text-rose-400"
                       title="Delete Quiz"
                     >
@@ -638,11 +639,7 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
                       </option>
                     ))
                   ) : (
-                    <>
-                      <option value="exam-1">46th BCS Preliminary</option>
-                      <option value="exam-2">Medical MBBS Admission 2026</option>
-                      <option value="exam-3">Combined 8 Banks Officer Cash</option>
-                    </>
+                    <option value="">No exams available — create one in Catalog first</option>
                   )}
                 </select>
               </div>
@@ -761,9 +758,10 @@ export const QuizzesPage: React.FC<QuizzesPageProps> = ({
             <Button
               type="submit"
               size="sm"
+              disabled={isSaving}
               className="text-xs bg-orange-600 hover:bg-orange-700 text-white font-medium"
             >
-              {modalMode === 'create' ? 'Schedule & Publish Quiz' : 'Update Quiz'}
+              {isSaving ? 'Saving...' : modalMode === 'create' ? 'Schedule & Publish Quiz' : 'Update Quiz'}
             </Button>
           </DialogFooter>
         </form>

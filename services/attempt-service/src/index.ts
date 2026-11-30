@@ -15,6 +15,7 @@ import {
   bookmarks as bookmarksTable,
   questions as questionsTable,
   quizzes as quizzesTable,
+  users as usersTable,
   createDrizzleClient,
   endDrizzleConnection,
   type DrizzleDB,
@@ -188,6 +189,85 @@ export const attemptService = {
       return {
         status: 401,
         data: { success: false, error: 'Authentication required (Bearer token missing or invalid)', correlationId },
+      };
+    }
+
+    // =========================================================================
+    // 0. LIST ATTEMPTS (GET /attempts)
+    //    Admins see all attempts; regular users see only their own attempts.
+    // =========================================================================
+    if (path === '/attempts' && method === 'GET') {
+      const dbAttempts = await withOptionalDb(env, async (db) => {
+        const rows = isAdmin
+          ? await db
+              .select({
+                id: attemptsTable.id,
+                userId: attemptsTable.userId,
+                quizId: attemptsTable.quizId,
+                status: attemptsTable.status,
+                startedAt: attemptsTable.startedAt,
+                submittedAt: attemptsTable.submittedAt,
+                expiresAt: attemptsTable.expiresAt,
+                totalQuestions: attemptsTable.totalQuestions,
+                correctCount: attemptsTable.correctCount,
+                wrongCount: attemptsTable.wrongCount,
+                unansweredCount: attemptsTable.unansweredCount,
+                score: attemptsTable.score,
+                maxScore: attemptsTable.maxScore,
+                percentage: attemptsTable.percentage,
+                timeTakenSeconds: attemptsTable.timeTakenSeconds,
+                userEmail: usersTable.email,
+                userName: usersTable.name,
+                quizTitle: quizzesTable.title,
+              })
+              .from(attemptsTable)
+              .leftJoin(usersTable, eq(attemptsTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(attemptsTable.quizId, quizzesTable.id))
+              .orderBy(desc(attemptsTable.startedAt))
+          : await db
+              .select({
+                id: attemptsTable.id,
+                userId: attemptsTable.userId,
+                quizId: attemptsTable.quizId,
+                status: attemptsTable.status,
+                startedAt: attemptsTable.startedAt,
+                submittedAt: attemptsTable.submittedAt,
+                expiresAt: attemptsTable.expiresAt,
+                totalQuestions: attemptsTable.totalQuestions,
+                correctCount: attemptsTable.correctCount,
+                wrongCount: attemptsTable.wrongCount,
+                unansweredCount: attemptsTable.unansweredCount,
+                score: attemptsTable.score,
+                maxScore: attemptsTable.maxScore,
+                percentage: attemptsTable.percentage,
+                timeTakenSeconds: attemptsTable.timeTakenSeconds,
+                userEmail: usersTable.email,
+                userName: usersTable.name,
+                quizTitle: quizzesTable.title,
+              })
+              .from(attemptsTable)
+              .leftJoin(usersTable, eq(attemptsTable.userId, usersTable.id))
+              .leftJoin(quizzesTable, eq(attemptsTable.quizId, quizzesTable.id))
+              .where(eq(attemptsTable.userId, userId))
+              .orderBy(desc(attemptsTable.startedAt));
+        return rows;
+      });
+
+      const list =
+        dbAttempts ??
+        Array.from(attemptDb.attempts.values())
+          .filter((a) => isAdmin || a.userId === userId)
+          .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+
+      return {
+        status: 200,
+        data: {
+          success: true,
+          count: list.length,
+          attempts: list,
+          data: list,
+          correlationId,
+        },
       };
     }
 

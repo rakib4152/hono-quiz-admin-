@@ -12,8 +12,8 @@ export const QuestionFormSchema = z.object({
   type: z.enum(['MCQ_SINGLE', 'MCQ_MULTIPLE', 'TRUE_FALSE']),
   titleEn: z.string().min(3, 'Question text must be at least 3 characters'),
   titleBn: z.string().optional().default(''),
-  categoryId: z.string().min(1, 'Please select a Category'),
-  examId: z.string().min(1, 'Please select an Exam'),
+  categoryId: z.string().optional().default(''),
+  examId: z.string().optional().default(''),
   subjectId: z.string().min(1, 'Please select a Subject'),
   topicId: z
     .string()
