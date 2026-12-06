@@ -9,3 +9,7 @@ coverage/
 # Ignore Cloudflare Wrangler local states
 .wrangler/
 apps/api/.wrangler
+# Ignore local SQLite database files
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
